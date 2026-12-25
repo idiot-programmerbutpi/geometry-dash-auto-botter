@@ -1,0 +1,13 @@
+{
+  "geode": "6.0.0",
+  "gd": { "win": "2.2091", "android": "2.2091", "mac": "2.2091", "ios": "2.2091" },
+  "id": "yourname.gdbot",
+  "name": "Lookahead Bot",
+  "version": "v1.0.0",
+  "developer": "yourname",
+  "description": "Plays practice mode by simulating clicks ahead.",
+  "settings": {
+    "enabled": { "type": "bool", "name": "Bot enabled", "default": false },
+    "lookahead": { "type": "int", "name": "Frames ahead (60 fps)", "default": 20, "min": 5, "max": 60 }
+  }
+}

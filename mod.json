@@ -1,13 +1,40 @@
 {
   "geode": "6.0.0",
-  "gd": { "win": "2.2091", "android": "2.2091", "mac": "2.2091", "ios": "2.2091" },
+  "gd": {
+    "win": "2.2091",
+    "android": "2.2091",
+    "mac": "2.2091",
+    "ios": "2.2091"
+  },
   "id": "yourname.gdbot",
   "name": "Lookahead Bot",
-  "version": "v1.0.0",
+  "version": "v1.1.0",
   "developer": "yourname",
   "description": "Plays practice mode by simulating clicks ahead.",
   "settings": {
-    "enabled": { "type": "bool", "name": "Bot enabled", "default": false },
-    "lookahead": { "type": "int", "name": "Frames ahead (60 fps)", "default": 20, "min": 5, "max": 60 }
+    "enabled": {
+      "type": "bool",
+      "name": "Bot enabled",
+      "default": false
+    },
+    "lookahead": {
+      "type": "int",
+      "name": "Frames ahead (60 fps)",
+      "default": 20,
+      "min": 5,
+      "max": 60
+    },
+    "replan": {
+      "type": "int",
+      "name": "Search every N frames (higher = less lag)",
+      "default": 5,
+      "min": 1,
+      "max": 10
+    },
+    "menu-key": {
+      "type": "keybind",
+      "name": "Open bot menu",
+      "default": "F6"
+    }
   }
 }

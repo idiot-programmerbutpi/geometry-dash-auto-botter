@@ -13,12 +13,23 @@ using namespace geode::prelude;
 static constexpr float FRAME = 1.f / 60.f;
 
 struct Node {
-    Ref<CheckpointObject> cp; // state before this frame
+    Ref<CheckpointObject> cp; // state before the decision
     bool held;                // button state at that moment
-    int tried;                // bit 0: released tried, bit 1: held tried
 };
 
-static std::deque<Node> history;
+struct Choice {
+    int wait; // frames to wait before changing the button
+    int len;  // frames to keep it changed
+};
+
+struct Decision {
+    Node node;
+    std::vector<Choice> others; // backups if this choice leads to a dead end
+};
+
+static constexpr int LONG = 999; // change the button and leave it
+
+static std::vector<Decision> history;
 static bool held = false;
 static bool busy = false; // true while the bot is stepping the game
 static bool simulating = false; // true only during test runs
@@ -51,35 +62,91 @@ class $modify(BotGameLayer, GJBaseGameLayer) {
         GJBaseGameLayer::update(FRAME);
     }
 
-    // Try: keep the current button, then flip it at frame "start" for "len" frames.
-    // Returns true with the first action of the first plan that survives.
-    bool findClick(PlayLayer* pl, Node const& node, int ahead, std::vector<bool>& path) {
-        auto survives = [&](int start, int len) {
-            bool first = (start == 0 && len > 0) ? !node.held : node.held;
-            if (node.tried & (1 << first)) return false;
-
-            died = won = false;
-            simulating = true;
-            std::vector<bool> run;
-            for (int i = 0; i < ahead && !died && !won; i++) {
-                bool flip = i >= start && i < start + len;
-                run.push_back(flip ? !node.held : node.held);
-                stepFrame(run.back());
-            }
-            bool ok = !died;
-            simulating = false;
-            restore(pl, node);
-            if (ok) path = run;
-            return ok;
-        };
-
-        if (survives(0, 0)) return true; // no change needed
-        for (int start = 0; start < ahead; start++) {
-            if (survives(start, 1)) return true;                          // tap
-            if (ahead - start > 4 && survives(start, 4)) return true;     // short hold
-            if (ahead - start > 1 && survives(start, ahead)) return true; // long hold
+    // One imaginary player. Returns how many frames it survived.
+    int imagine(PlayLayer* pl, Node const& node, Choice c, int total) {
+        died = won = false;
+        simulating = true;
+        int i = 0;
+        for (; i < total && !won; i++) {
+            bool flip = i >= c.wait && i < c.wait + c.len;
+            stepFrame(flip ? !node.held : node.held);
+            if (died) break;
         }
-        return false;
+        int lived = died ? i : total;
+        simulating = false;
+        restore(pl, node);
+        return lived;
+    }
+
+    // Test every timing up to the death, group survivors into windows,
+    // and return the middle of the widest window first.
+    std::vector<Choice> findChoices(PlayLayer* pl, Node const& node, int death, int after) {
+        struct Window { int from, to, len; };
+        std::vector<Window> windows;
+        int total = death + after;
+
+        for (int len : { 1, 4, 10, LONG }) {
+            int from = -1;
+            for (int wait = 0; wait <= death + 1; wait++) {
+                bool ok = wait <= death && imagine(pl, node, { wait, len }, total) == total;
+                if (ok && from < 0) from = wait;
+                if (!ok && from >= 0) {
+                    windows.push_back({ from, wait - 1, len });
+                    from = -1;
+                }
+            }
+        }
+
+        std::stable_sort(windows.begin(), windows.end(), [](Window const& a, Window const& b) {
+            return a.to - a.from > b.to - b.from;
+        });
+
+        std::vector<Choice> out;
+        for (auto& w : windows) out.push_back({ (w.from + w.to) / 2, w.len });
+        for (auto& w : windows) {
+            if (w.to - w.from < 2) continue;
+            out.push_back({ w.from + (w.to - w.from) / 4, w.len });
+            out.push_back({ w.to - (w.to - w.from) / 4, w.len });
+        }
+        return out;
+    }
+
+    void usePlan(Node const& node, Choice c) {
+        plan.assign(c.wait, node.held);
+        plan.insert(plan.end(), std::min(c.len, 10), !node.held);
+        if (c.len != LONG) plan.push_back(node.held); // let go again
+    }
+
+    // Fills "plan" with the next frames to play. False if stuck.
+    bool think(PlayLayer* pl) {
+        int ahead = static_cast<int>(Mod::get()->getSettingValue<int64_t>("vision"));
+        int reuse = static_cast<int>(Mod::get()->getSettingValue<int64_t>("replan"));
+
+        Node node { pl->createCheckpoint(), held };
+        int death = imagine(pl, node, { 0, 0 }, ahead);
+        if (death == ahead) { // nothing in the way
+            plan.assign(reuse, node.held);
+            return true;
+        }
+
+        auto choices = findChoices(pl, node, death, 15);
+        if (choices.empty()) choices = findChoices(pl, node, death, 3);
+
+        // Dead end: go back to an earlier decision and try its next choice.
+        while (choices.empty() && !history.empty()) {
+            node = history.back().node;
+            choices = history.back().others;
+            history.pop_back();
+            restore(pl, node);
+        }
+        if (choices.empty()) return false;
+
+        Choice best = choices.front();
+        choices.erase(choices.begin());
+        history.push_back({ node, choices });
+        if (history.size() > 100) history.erase(history.begin());
+        usePlan(node, best);
+        return true;
     }
 
     void update(float dt) {
@@ -99,38 +166,14 @@ class $modify(BotGameLayer, GJBaseGameLayer) {
         if (timer > FRAME) timer = 0.f; // when lagging, slow down instead of piling up
 
         busy = true;
-        int ahead = static_cast<int>(Mod::get()->getSettingValue<int64_t>("lookahead"));
-        int reuse = static_cast<int>(Mod::get()->getSettingValue<int64_t>("replan"));
-
-        Node node { pl->createCheckpoint(), held, 0 };
-
-        // Only search when the checked frames run out. This is what cuts the lag.
-        if (plan.empty()) {
-            std::vector<bool> path;
-            // Dead end: go back one frame at a time until an untried choice works.
-            bool found = findClick(pl, node, ahead, path);
-            while (!found && !history.empty()) {
-                node = history.back();
-                history.pop_back();
-                restore(pl, node);
-                found = findClick(pl, node, ahead, path);
-            }
-            if (found) {
-                int count = std::min(reuse, static_cast<int>(path.size()) - 1);
-                plan.assign(path.begin(), path.begin() + std::max(count, 1));
-            }
+        if (plan.empty() && !think(pl)) {
+            Mod::get()->setSettingValue<bool>("enabled", false);
+            Notification::create("Bot: no path found", NotificationIcon::Error)->show();
         }
-
         if (!plan.empty()) {
             bool action = plan.front();
             plan.pop_front();
-            node.tried |= 1 << action;
-            history.push_back(node);
-            if (history.size() > 1200) history.pop_front(); // 20 s of rewind
             stepFrame(action); // the real frame: deaths count, so no noclip
-        } else {
-            Mod::get()->setSettingValue<bool>("enabled", false);
-            Notification::create("Bot: no path found", NotificationIcon::Error)->show();
         }
         busy = false;
     }

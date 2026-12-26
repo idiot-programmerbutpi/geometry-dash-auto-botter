@@ -8,7 +8,7 @@
   },
   "id": "yourname.gdbot",
   "name": "Lookahead Bot",
-  "version": "v1.1.0",
+  "version": "v1.2.0",
   "developer": "yourname",
   "description": "Plays practice mode by simulating clicks ahead.",
   "settings": {
@@ -17,16 +17,9 @@
       "name": "Bot enabled",
       "default": false
     },
-    "lookahead": {
-      "type": "int",
-      "name": "Frames ahead (60 fps)",
-      "default": 20,
-      "min": 5,
-      "max": 60
-    },
     "replan": {
       "type": "int",
-      "name": "Search every N frames (higher = less lag)",
+      "name": "Check the path every N frames",
       "default": 5,
       "min": 1,
       "max": 10
@@ -35,6 +28,13 @@
       "type": "keybind",
       "name": "Open bot menu",
       "default": "F6"
+    },
+    "vision": {
+      "type": "int",
+      "name": "Frames the bot sees ahead",
+      "default": 30,
+      "min": 15,
+      "max": 60
     }
   }
 }
